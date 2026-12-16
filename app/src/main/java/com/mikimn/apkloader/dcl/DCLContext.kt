@@ -12,7 +12,6 @@ import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.content.res.Resources
 import android.util.Log
-import com.mikimn.apkloader.MyContextWrapper
 import com.mikimn.apkloader.apk.LoadedApk
 import com.mikimn.apkloader.plugins.DefaultPluginProvider
 import com.mikimn.apkloader.plugins.ContextPluginProvider
