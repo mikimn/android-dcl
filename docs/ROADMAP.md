@@ -10,13 +10,13 @@ signing (documented for completeness; likely won't fix).
 | --- | --- | --- | --- | --- |
 | R1 | #13 | 1 | [Forward result/permission/intent/config callbacks from DCLActivity to the shadow Activity](#r1) | done (pending device verification) |
 | R2 | #14 | 1 | [Load native libraries bundled inside a standalone APK](#r2) | done (pending device verification) |
-| R3 | #15 | 1 | [Remove hardcoded entry points, activity whitelist and host package name](#r3) | done (pending device verification) |
+| R3 | #15 | 1 | [Remove hardcoded entry points, activity whitelist and host package name](#r3) | done (follow-up cleanup in #72) |
 | R4 | #16 | 1 | [Survive process death: reload the APK when a proxy activity is restored](#r4) | done (verified on device with OnePlus Notes after #50) |
 | R5 | #17 | 2 | [Complete PackageManager answers for loaded packages](#r5) | done |
 | R6 | #18 | 2 | [Per-package data directory isolation](#r6) | done |
 | R7 | #19 | 2 | [Point ApplicationInfo paths at the loaded APK and use a file-backed dex loader](#r7) | done |
 | R8 | #20 | 2 | [Honor launchMode, flags and per-activity attributes in proxy activities](#r8) | partial: launchMode pools, configChanges, orientation, softInputMode, excludeFromRecents done; taskAffinity, documentLaunchMode, resizeableActivity open |
-| R9 | #21 | 2 | [Fix ContentProvider initialization order and context](#r9) | open |
+| R9 | #21 | 2 | [Fix ContentProvider initialization order and context](#r9) | done (#21 closed; see follow-up #74 for parity gaps) |
 | R10 | #22 | 2 | [Support multiple loaded APKs concurrently](#r10) | partial: per-app class loader, package, application context and `LoadedApk.mApplication`; second-APK launch no longer dropped; `mInitialApplication` and `ownerOf` first-match remain global |
 | R11 | #23 | 3 | [Services: in-process Service lifecycle via a proxy service pool](#r11) | partial: start/bind/unbind/stop lifecycle via `DCLServiceProxyN` slots done; `JobScheduler`/WorkManager jobs run through the host's `DCLJobService`, foreground-service types (`startForeground` untested), restart after process death (design persists slot assignments, but no end-to-end test) |
 | R12 | #24 | 3 | [Register manifest-declared broadcast receivers](#r12) | done (process-alive delivery; dead-process delivery is R13) |
