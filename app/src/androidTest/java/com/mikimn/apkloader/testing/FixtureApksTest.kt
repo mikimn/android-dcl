@@ -15,13 +15,15 @@ import java.util.zip.ZipFile
  */
 @RunWith(AndroidJUnit4::class)
 class FixtureApksTest {
-    private data class Expected(val file: String, val pkg: String, val launcher: String)
+    private data class Expected(val file: String, val pkg: String, val launcher: String?)
 
     private val expected = listOf(
         Expected("fx-hello.apk", "com.mikimn.fixture.hello", "com.mikimn.fixture.hello.HelloActivity"),
         Expected("fx-resources.apk", "com.mikimn.fixture.resources", "com.mikimn.fixture.resources.ResourcesActivity"),
         Expected("fx-application.apk", "com.mikimn.fixture.application", "com.mikimn.fixture.application.AppActivity"),
         Expected("fx-manifest.apk", "com.mikimn.fixture.manifest", "com.mikimn.fixture.manifest.MainActivity"),
+        // The icon-pack shape: a valid app whose manifest carries no MAIN/LAUNCHER filter.
+        Expected("fx-nolauncher.apk", "com.mikimn.fixture.nolauncher", null),
     )
 
     @Test fun allFixturesArePackaged() {
@@ -35,7 +37,9 @@ class FixtureApksTest {
             val info = pm.getPackageArchiveInfo(apk.path, PackageManager.GET_ACTIVITIES)
             assertThat(info).isNotNull()
             assertThat(info!!.packageName).isEqualTo(e.pkg)
-            assertThat(info.activities.map { it.name }).contains(e.launcher)
+            val activityNames = info.activities.map { it.name }
+            e.launcher?.let { assertThat(activityNames).contains(it) }
+                ?: assertThat(activityNames).contains("com.mikimn.fixture.nolauncher.NoLauncherActivity")
         }
     }
 

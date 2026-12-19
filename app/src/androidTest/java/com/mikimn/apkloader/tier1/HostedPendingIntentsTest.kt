@@ -38,7 +38,13 @@ class HostedPendingIntentsTest {
 
         assertThat(probe.valueOf("pending.error")).isNull()
         assertThat(probe.valueOf("intent.extra")).isEqualTo("pending-activity")
-        assertThat(probe.valueOf("service.start")).startsWith("pending:")
+        // The pending service start must be among the recorded starts, not necessarily the *latest*
+        // one: the activity PendingIntent launched a second HelloActivity, whose own normal
+        // service lifecycle writes service.start=start:N afterwards - a fixed order between two
+        // independent system deliveries is not something to demand (flaked under device load).
+        probe.awaitEvents("the PendingIntent's service start reaches the loaded app") { events ->
+            events.any { it.startsWith("service.start=pending:") }
+        }
         assertThat(probe.valueOf("service.start.routingExtras")).isEqualTo("false")
     }
 

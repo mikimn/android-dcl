@@ -32,6 +32,75 @@ complexity, using [`scripts/test-apk.sh`](../scripts/test-apk.sh). See
 | Duolingo (`com.duolingo`) | `pm path` (split APK, incl. an ABI-specific `split_config.arm64_v8a.apk` native-lib split) | 4 | PARTIAL PASS | 2026-08-22 | User-reported crash with "an interesting exception". See "Duolingo: activity-alias launcher resolution" below for the root cause (fixed) and the new blank-screen hang found past it (not yet fixed). |
 | GitHub (`com.github.android`) | `pm path` (split APK) | 4 | PASS | 2026-08-22 | User-reported crash "related to DataStore" while navigating in-app (splash → `SimplifiedLoginActivity`, via `ActivityTaskManagerHook`). Same root cause as Chess below - see "Duplicate shadow Application instances" below. After the fix: reaches the real "Sign in to GitHub.com" screen - screenshot-verified, no exception, process stable. |
 | Chess (`com.chess`) | `pm path` (split APK) | 4 | PASS | 2026-08-22 | User-reported crash "related to DataStore", same underlying bug as GitHub above. Reproduced its own in-app navigation hop (splash → `SignupActivity`) cleanly after the fix - zero exceptions, process stayed alive. |
+| Every installed app on the lab OnePlus 6T (20 packages, see "A full installed-apps sweep" below) | install dirs, via `scripts/test-installed-apps.sh` | 4 | PASS (20/20) | 2026-12-20 | First full-device sweep with the new harness: 11 launchable apps run their real UI through the loader (Notes and Sound Recorder raise their own runtime-permission prompts; BackupRestore, Weather, Troya and Forums navigate to a `DCLActivityProxy0`/`...Cfg0` slot through the ATM hook), 9 launcher-less packages (5 icon packs, wallpaper/canvas resources, widget, Pods) are refused gracefully - before the `fx-nolauncher` fix each of those killed the host process. |
+| Nomadiac (`app.nomadiac.mobile`, debuggable React Native build) | install dir, via the sweep | 4 | PASS (works *through the loader*) | 2026-12-20 | Crashes on this device when launched normally - `RuntimeException: Unable to load script ... 'index.android.bundle'` from RN's `create_react_context` thread - i.e. a dev build expecting a Metro server, broken as an app. Through the loader with the display awake it renders instead: the hosted `MainActivity`'s `ReactRootView` inflates full-screen, the host process stays alive. The crash does reproduce through the loader when the display is off (RN/`create_react_context` correlates with screen state here) - the harness wakes the display before each launch. App-level behavior, not a loader bug: reproduced identically standalone. |
+
+## A full installed-apps sweep: "works with every application on the device"
+
+The device question this round was the broadest one yet: does the loader work with *every*
+application currently installed on the lab phone, not just with hand-picked APKs? The host's own
+launcher grid lists every non-system installed app (`getInstalledApplications` filtered to
+`FLAG_SYSTEM == 0` - on this OnePlus 6T that is 20 packages, including the `/system/reserve` OEM
+apps, which do not carry `FLAG_SYSTEM`), and each tile passes the app's `publicSourceDir` to
+`DCLActivity.intentForAPK` - exactly what the new harness does.
+
+[`scripts/test-installed-apps.sh`](../scripts/test-installed-apps.sh) loops over every
+`pm list packages -3` package (the host excluded), resolves its install dir, force-stops the host,
+wakes the display, launches the APK through `DCLActivity` with the same extras the grid uses,
+watches the crash buffer and the host process for a settle window, and records the host's
+task state (`dumpsys activity activities`). The evidence lives in
+`scripts/logs/installed/summary-*.tsv` plus one full log per app.
+
+2026-12-20 result on the OnePlus 6T (Android 11): **20 passed, 0 failed** - 11 launchable apps
+with their real UI up (Notes and Sound Recorder raise their own permission dialogs;
+BackupRestore/Weather/Troya/Forums reach a proxy-slot activity through the ATM hook, i.e. their
+own in-app navigation works), and 9 launcher-less packages handled by the graceful refusal below.
+The same sweep also reconfirms the earlier Notes/Weather/Sound Recorder rows on the current build.
+
+Two operational lessons from building the sweep, both now documented in
+[TESTING.md](TESTING.md): never run two `connectedDebugAndroidTest`-class jobs against the same
+device at once (a re-install of the same packages kills the other run's processes - exactly how
+`installPackageLI` killed an orchestrator mid-suite here), and a root-level
+`./gradlew installDebug` also installs every *fixture* APK, which then makes loader tests pass
+for the wrong reason.
+
+## Launcherless apps: from process crash to graceful refusal
+
+9 of the 20 installed apps - the five OnePlus icon packs, `net.oneplus.wallpaperresources`,
+`com.oneplus.canvasresources`, `net.oneplus.widget`, `com.oneplus.twspods` - are real, valid
+apps whose manifests declare no `MAIN`/`LAUNCHER` intent filter. The grid lists them like any
+other app (an icon pack is something a user taps), but `DCLActivity` had only one answer for
+them: `throw IllegalArgumentException("No target activity: ...")` from `onCreate` - i.e. every
+one of those tiles killed the host process.
+
+The fix refuses the launch the way `RefusedActivity` already refuses unsigned routing extras:
+log, toast, `finish()`. Two subtleties made it a real fix rather than a one-liner:
+
+- The normal `DCLActivity` path never calls `super.onCreate()`: the platform's `mCalled` check is
+  satisfied by `FieldMapper.copy` from the shadow activity, whose own `onCreate` did call
+  through. A refused launch has no shadow, ever, so the refusal path must call
+  `super.onCreate(savedInstanceState)` (and, on the destroy that immediately follows,
+  `super.onDestroy()`) itself - or `ActivityThread` throws `SuperNotCalledException` and kills
+  the process after all. Each of those was caught by the new test, on-device, in that order.
+- `overrideLifecycleCall` dereferenced `shadowActivity!!` even when the refusal path finishes
+  before any shadow exists; it is now null-safe for every forwarded callback.
+
+Locked in by the `fx-nolauncher` fixture (a valid app whose manifest has activities and a service
+but no launcher filter) and `tier0.LauncherlessApkTest`, which launches it through the real
+`DCLActivity` path and asserts the host activity reaches `onActivityDestroyed` without any
+`FATAL EXCEPTION` in the process.
+
+## The lost `ProfileInstallReceiver` removal (caught by `HostManifestTest`)
+
+The first full-suite run of this round failed `HostManifestTest.theHostDeclaresNoManifestReceivers`:
+`androidx.profileinstaller.ProfileInstallReceiver` was back in the merged manifest. Root cause:
+the manifest cleanup commit `30bf87c` ("Remove app-specific manifest test stubs") swept out the
+`<receiver ... tools:node="remove" />` entry along with the app-specific stubs - reinstating the
+exact process-killer #62 documented (a system-delivered broadcast to *any* host manifest
+receiver dies on Android 11, because `ActivityThread.handleReceiver` cannot handle the
+`DCLContext` base context). The entry is restored verbatim; the guard test now passes again.
+This is also the payoff of asserting invariants on-device rather than by inspection: the
+regression was three commits old and invisible until something ran the suite against a phone.
 
 ## Duplicate shadow Application instances (GitHub, Chess)
 
@@ -585,3 +654,9 @@ scripts/test-apk.sh path/to/app.apk
 No rebuild or manifest edit needed for a single-activity target - the script
 pushes the APK to the device and launches it directly through `DCLActivity`.
 Record the result as a new row above.
+
+To sweep *every* app installed on the connected device (see "A full installed-apps sweep" above):
+
+```bash
+scripts/test-installed-apps.sh          # or pass explicit packages to re-test a subset
+```
