@@ -20,6 +20,17 @@ layer over real third-party APKs.
   -Pandroid.testInstrumentationRunnerArguments.class=com.mikimn.apkloader.HostAppSmokeTest
 ```
 
+**Install only the host app with `./gradlew :app:installDebug`** (note the `:app:`). From the
+repository root, a plain `./gradlew installDebug` runs `installDebug` in *every* application
+subproject — the host app **and all five fixture APKs**, and fixtures installed on the device
+break `fixturesAreNeverInstalledOnTheDevice` and make every loader test pass for the wrong
+reason. If you did it anyway:
+
+```bash
+adb uninstall com.mikimn.fixture.hello com.mikimn.fixture.resources \
+  com.mikimn.fixture.application com.mikimn.fixture.manifest com.mikimn.fixture.nolauncher
+```
+
 ### Running on a specific device
 
 `connectedDebugAndroidTest` runs on **every** attached device, including a phone you didn't mean to
@@ -77,6 +88,7 @@ They keep the default resource package id `0x7f`, which must coexist with the ho
 | `fx-resources` | 1 | Layout, string/plural (+ night variant), color, dimen, drawable, raw, asset, custom theme |
 | `fx-manifest` | 0 | Manifest-reader surface: app/component meta-data (literal + resource refs), alias-only launcher + disabled decoy alias, services, provider, receiver |
 | `fx-application` | 1 | Custom `Application`; `app.onCreate` must run exactly once (throws on a 2nd instance) |
+| `fx-nolauncher` | 0 | No MAIN/LAUNCHER filter anywhere (the icon-pack shape): loading it must finish the host gracefully, not crash it (`LauncherlessApkTest`) |
 
 Fixtures report what they saw through `fixtures/common`'s `Probe` (file under the shared
 `filesDir`; the test reads it with `ProbeChannel`). To add a fixture: create `fixtures/<name>`

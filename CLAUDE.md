@@ -24,6 +24,7 @@ and can load it straight from its install directory (`ApplicationInfo.publicSour
 ./gradlew connectedAndroidTest # instrumented tests (needs a device/emulator)
 ./gradlew lint
 scripts/test-apk.sh path/to/app.apk [activityClassName]   # push + launch a real APK via DCLActivity
+scripts/test-installed-apps.sh [package ...]               # sweep every installed app through the loader
 ```
 
 There is no CI and no CLI-runnable emulator config baked into the repo — instrumented tests and
@@ -77,9 +78,12 @@ Real-APK test results, and the root-cause write-ups behind most fixes, are recor
    WebView must keep seeing the host package.
 
 The main screen launches APKs with `DCLActivity.intentForAPK(context, apkPath)`; bundled samples
-are discovered from `assets/*.apk` (`TEST_APK_DISPLAY_NAMES` only gives them nicer titles). A
-few app-specific host manifest entries (`com.dotgears.GameActivity`, Shazam/WhatsApp/OnePlus
-activities, Firebase `datatransport` services, …) remain from before the ATM hook existed.
+are discovered from `assets/*.apk` (`TEST_APK_DISPLAY_NAMES` only gives them nicer titles). Apps
+with no `MAIN` action at all (resource/service-only packages - real things the grid lists) are
+refused gracefully by `DCLActivity` (toast + `finish()`), not crashed on; `MAIN`-without-`LAUNCHER`
+activities (e.g. icon packs' `MainActivity`) are hosted normally. The app-specific host
+manifest entries from before the ATM hook existed (Shazam/WhatsApp/OnePlus activities, Firebase
+`datatransport` services, …) have been removed (#73).
 
 ### Code & resource loading
 

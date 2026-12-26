@@ -21,6 +21,7 @@ import android.os.StrictMode
 import android.os.StrictMode.ThreadPolicy
 import android.os.StrictMode.VmPolicy
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.util.Predicate
 import com.mikimn.apkloader.apk.LoadedApk
@@ -190,7 +191,20 @@ class DCLActivity : ComponentActivity() {
             ?: manifestReader?.getLauncherActivity()?.name
 
         if (activityClassName == null) {
-            throw IllegalArgumentException("No target activity: pass $KEY_ACTIVITY_CLASS or load an APK with a launcher activity")
+            // Icon packs, wallpaper resources, widget packs: real installed apps with no launchable
+            // activity, listed by the launcher's grid like any other app. Loading one is not an error,
+            // and a throw here would kill the host process for every one of them. Refuse the way
+            // RefusedActivity does, by finishing, and say why.
+            //
+            // The normal path never calls super.onCreate: the platform's mCalled check is satisfied
+            // instead by FieldMapper.copy from the shadow activity, whose own onCreate did call
+            // through. No shadow will ever exist here, so initialize the empty host normally - or
+            // ActivityThread throws SuperNotCalledException and kills the process after all.
+            Log.w("DCLActivity", "No launchable activity in ${loadedApk.name}; finishing")
+            Toast.makeText(this, "This app has no launchable activity", Toast.LENGTH_LONG).show()
+            super.onCreate(savedInstanceState)
+            finish()
+            return
         }
 
         val applicationClassName = appInfo?.name
@@ -430,6 +444,13 @@ class DCLActivity : ComponentActivity() {
     override fun onDestroy() {
         // super.onDestroy()
         releaseLiveCount()
+        // No shadow means a refused launch (an APK with no launchable activity) that finished in
+        // onCreate: behave like a normal activity so the platform's mCalled check passes, there is
+        // no shadow state to forward or copy.
+        if (shadowActivity == null) {
+            super.onDestroy()
+            return
+        }
         overrideLifecycleCall("onDestroy")
     }
 
@@ -609,7 +630,9 @@ class DCLActivity : ComponentActivity() {
         propagateState: Boolean,
         vararg parameters: Pair<Class<*>, Any?>
     ) {
-        val shadowActivityClass = shadowActivity!!::class.java
+        // Null while this host refuses a launch (e.g. an APK with no launcher activity) and
+        // finishes before any shadow was attached: nothing to forward the call to.
+        val shadowActivityClass = shadowActivity?.javaClass ?: return
 
         val parameterTypes = parameters.map { it.first }.toTypedArray()
         val values = parameters.map { it.second }.toTypedArray()

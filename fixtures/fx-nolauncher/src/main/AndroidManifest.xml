@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:label="fx-nolauncher"
+        android:allowBackup="false">
+        <!-- The shape of a real installed app with nothing launchable: an icon pack, a
+             wallpaper resource. No MAIN/LAUNCHER intent filter anywhere - loading it must be
+             refused gracefully by DCLActivity (finish, not a crash). -->
+        <activity android:name=".NoLauncherActivity" android:exported="false" />
+
+        <service android:name=".NoLauncherService" android:exported="false" />
+    </application>
+</manifest>
