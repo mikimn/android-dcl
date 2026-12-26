@@ -123,6 +123,20 @@ public class HelloActivity extends Activity {
             }
             return;
         }
+        if (getIntent().getBooleanExtra("fx.job.leavePending", false)) {
+            // Leaves a routed job pending for a test that calls cancelAll() from host code.
+            try {
+                android.app.job.JobScheduler scheduler =
+                    (android.app.job.JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
+                android.content.ComponentName service = new android.content.ComponentName(this, HelloJobService.class);
+                Probe.value(this, CHANNEL, "job.leavePending.scheduled", scheduler.schedule(
+                    new android.app.job.JobInfo.Builder(80, service).setMinimumLatency(60L * 60 * 1000).build()));
+            } catch (Exception e) {
+                Probe.value(this, CHANNEL, "job.error", e.toString());
+            }
+            Probe.log(this, CHANNEL, "job.leavePending.done");
+            return;
+        }
         if (getIntent().getBooleanExtra("fx.job.cancelAll", false)) {
             // cancelAll() must cancel this app's own jobs, not every job of the uid (the host's included)
             try {

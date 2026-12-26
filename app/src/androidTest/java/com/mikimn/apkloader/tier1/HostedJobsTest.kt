@@ -76,6 +76,41 @@ class HostedJobsTest {
         }
     }
 
+    // With every DCLContext wrapping the JobScheduler, host code calling cancelAll() used to hit ownApk() == null
+    // and silently do nothing; it must cancel the host's own (never-routed) jobs and leave loaded apps' jobs alone.
+    @Test fun hostContextCancelAllFromHostCodeCancelsHostJobsButNotLoadedOnes() {
+        // The host Application's context (whose base is DCLContext) is what host-side library/test code reaches
+        // through getApplicationContext(); targetContext itself is instrumentation's unwrapped ContextImpl.
+        val hostScheduler = target.applicationContext.getSystemService(android.app.job.JobScheduler::class.java)
+        // Compare by name: the test APK has its own copy of host classes (docs/TESTING.md).
+        assertThat(hostScheduler.javaClass.name).isEqualTo("com.mikimn.apkloader.dcl.DCLJobScheduler")
+        val hostJobId = 902
+        hostScheduler.schedule(
+            android.app.job.JobInfo.Builder(hostJobId, android.content.ComponentName(target, com.mikimn.apkloader.dcl.DCLJobService::class.java))
+                .setMinimumLatency(60L * 60 * 1000).build()
+        )
+        try {
+            target.startActivity(
+                DCLActivity.intentForAPK(target, FixtureApks.install("fx-hello.apk").path)
+                    .putExtra("fx.job.leavePending", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            probe.awaitEvent("job.leavePending.done")
+            // The unwrapped system scheduler sees both the host's and the loaded app's jobs.
+            val realScheduler = target.getSystemService(android.app.job.JobScheduler::class.java)
+            assertThat(hostScheduler.getPendingJob(hostJobId)).isNotNull()
+            assertThat(realScheduler.getPendingJob(80)).isNotNull()
+
+            hostScheduler.cancelAll()
+            assertThat(hostScheduler.getPendingJob(hostJobId)).isNull()
+            assertThat(realScheduler.getPendingJob(80)).isNotNull()
+        } finally {
+            // Cleanup uses the unwrapped real scheduler: DCLJobScheduler scopes cancel() to the caller's own jobs.
+            val realScheduler = target.getSystemService(android.app.job.JobScheduler::class.java)
+            realScheduler.cancel(hostJobId)
+            realScheduler.cancel(80)
+        }
+    }
+
     private fun runLoadedJobs(extraFlag: String? = null) {
         target.startActivity(
             DCLActivity.intentForAPK(target, FixtureApks.install("fx-hello.apk").path)

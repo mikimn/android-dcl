@@ -131,17 +131,31 @@ class DCLAppComponentFactory : CoreComponentFactory() {
         return try {
             super.instantiateService(cl, className, intent)
         } catch (e: ClassNotFoundException) {
-            // Declared in the host manifest (a leftover entry for a loaded app's service) but not loadable here, e.g.
-            // a job or alarm firing in a fresh process before any APK is loaded. Failing would kill the host process.
-            Log.e("DCLAppComponentFactory", "Service $className is not loadable in this process; hosting a stub", e)
-            val standIn = if (isJobService(className)) DCLJobService::class.java else DanglingService::class.java
-            super.instantiateService(cl, standIn.name, intent)
+            stubService(cl, className, intent, e)
+        } catch (e: NoClassDefFoundError) {
+            // A class found in the dex but with a missing dependency fails this way, with the same consequence.
+            stubService(cl, className, intent, e)
         }
+    }
+
+    /** The classes already reported as unloadable; log each once, not on every restart/creation. */
+    private val stubbedServices = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
+    private fun stubService(cl: ClassLoader, className: String, intent: Intent?, cause: Throwable): Service {
+        // Declared in the host manifest (a leftover entry for a loaded app's service) but not loadable here, e.g.
+        // a job or alarm firing in a fresh process before any APK is loaded. Failing would kill the host process.
+        if (stubbedServices.add(className)) {
+            Log.e("DCLAppComponentFactory", "Service $className is not loadable in this process; hosting a stub", cause)
+        }
+        val standIn = if (isJobService(className)) DCLJobService::class.java else DanglingService::class.java
+        return super.instantiateService(cl, standIn.name, intent)
     }
 
     /** Whether the host manifest declares [className] as a job service (guarded by `BIND_JOB_SERVICE`). */
     private fun isJobService(className: String): Boolean = try {
-        ApkLoading.currentApplication()?.let { app ->
+        // Never ApkLoading.currentApplication(): a loaded app's shadow Application may be current and answer a
+        // same-named service with its own ServiceInfo (the #67 RoutingMac bug).
+        HostApplication.instance?.let { app ->
             app.packageManager.getServiceInfo(ComponentName(app.packageName, className), 0).permission ==
                 android.app.job.JobService.PERMISSION_BIND
         } == true
