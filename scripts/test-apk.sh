@@ -15,7 +15,8 @@
 
 set -euo pipefail
 
-HOST_PACKAGE="com.mikimn.apkloader"
+HOST_PACKAGE="${APK_LOADER_PACKAGE:-com.mikimn.apkloader}"
+HOST_ACTIVITY="${APK_LOADER_ACTIVITY:-$HOST_PACKAGE.dcl.DCLActivity}"
 # /data/local/tmp is plain Linux storage outside the /sdcard FUSE/scoped-storage
 # layer: world-readable, so any app can open a file there directly with no
 # storage permission needed. (The app's own external files dir looked like the
