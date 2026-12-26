@@ -123,6 +123,20 @@ public class HelloActivity extends Activity {
             }
             return;
         }
+        if (getIntent().getBooleanExtra("fx.job.leavePending", false)) {
+            // Leaves a routed job pending for a test that calls cancelAll() from host code.
+            try {
+                android.app.job.JobScheduler scheduler =
+                    (android.app.job.JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
+                android.content.ComponentName service = new android.content.ComponentName(this, HelloJobService.class);
+                Probe.value(this, CHANNEL, "job.leavePending.scheduled", scheduler.schedule(
+                    new android.app.job.JobInfo.Builder(80, service).setMinimumLatency(60L * 60 * 1000).build()));
+            } catch (Exception e) {
+                Probe.value(this, CHANNEL, "job.error", e.toString());
+            }
+            Probe.log(this, CHANNEL, "job.leavePending.done");
+            return;
+        }
         if (getIntent().getBooleanExtra("fx.job.cancelAll", false)) {
             // cancelAll() must cancel this app's own jobs, not every job of the uid (the host's included)
             try {
@@ -143,8 +157,11 @@ public class HelloActivity extends Activity {
             // JobScheduler, the way WorkManager uses it: a job that runs now, and one far in the future that we
             // only list (it must come back naming our own service class) and cancel.
             try {
+                // Libraries (WorkManager, Firebase's data transport) schedule through getApplicationContext(), which for
+                // an app without an Application class of its own is the host's: opt in to that path.
+                Context schedulerContext = getIntent().getBooleanExtra("fx.job.appctx", false) ? getApplicationContext() : this;
                 android.app.job.JobScheduler scheduler =
-                    (android.app.job.JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
+                    (android.app.job.JobScheduler) schedulerContext.getSystemService(Context.JOB_SCHEDULER_SERVICE);
                 android.content.ComponentName service = new android.content.ComponentName(this, HelloJobService.class);
                 android.os.PersistableBundle extras = new android.os.PersistableBundle();
                 extras.putString("fx.job.extra", "now");

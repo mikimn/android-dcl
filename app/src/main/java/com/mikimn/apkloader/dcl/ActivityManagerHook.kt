@@ -222,7 +222,10 @@ object ServiceSlotsHolder {
     @Volatile private var slots: ServiceSlots? = null
 
     fun get(): ServiceSlots? = slots ?: synchronized(this) {
-        slots ?: ApkLoading.currentApplication()?.let {
+        // Always the host's preferences, never the current (possibly shadow) Application's: a hosted app with its own
+        // Application class redirects getSharedPreferences into virtual.<pkg>, so a restarted service would not find
+        // its slot assignment (#67 follow-up, #71 review).
+        slots ?: HostApplication.instance?.let {
             ServiceSlots(PrefsStore(it.getSharedPreferences("dcl_service_slots", android.content.Context.MODE_PRIVATE)))
         }?.also { slots = it }
     }

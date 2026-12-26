@@ -45,6 +45,26 @@ class HostedServicesTest {
         assertThat(probe.valueOf("service.bound.answer")).isEqualTo("42")
     }
 
+    // Service slots must persist in the HOST's preferences even when the process's current Application is a loaded
+    // app's shadow Application (fx-application): otherwise a restarted service reads the host's file and finds no
+    // assignment for its slot (#67 follow-up, #71 review).
+    @Test fun serviceSlotsArePersistedInHostPreferencesWithAShadowApplicationCurrent() {
+        val appProbe = ProbeChannel(target, "fx-application", loadedPackage = "com.mikimn.fixture.application")
+        target.startActivity(
+            DCLActivity.intentForAPK(target, FixtureApks.install("fx-application.apk").path)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        appProbe.awaitEvent("app.onCreate")
+
+        val holder = target.classLoader.loadClass("com.mikimn.apkloader.dcl.ServiceSlotsHolder")
+        val slots = holder.getMethod("get").invoke(holder.getField("INSTANCE").get(null))!!
+        val slot = slots.javaClass.getMethod("slotFor", String::class.java, String::class.java)
+            .invoke(slots, "com.example.HostedService", "/x/base.apk") as Int
+
+        assertThat(target.getSharedPreferences("dcl_service_slots", android.content.Context.MODE_PRIVATE)
+            .getString("/x/base.apk|com.example.HostedService", null)).isEqualTo(slot.toString())
+    }
+
     // stopSelf() builds the ComponentName from the service's own context and must reach the slot's record.
     @Test fun aServiceThatCallsStopSelfIsActuallyStopped() {
         target.startActivity(

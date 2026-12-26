@@ -22,7 +22,8 @@ import androidx.annotation.RequiresApi
  * replace another's job with the same id; what is scoped here is what an app can *see and cancel*: only its own
  * routed jobs (`KEY_APK`) and jobs that were never routed.
  *
- * @param ownApk the name of the APK this scheduler belongs to (null if it cannot be told)
+ * @param ownApk the name of the APK this scheduler belongs to (null for host code, which owns only jobs that were
+ *   never routed - no `KEY_APK`)
  */
 class DCLJobScheduler(
     private val real: JobScheduler,
@@ -63,11 +64,9 @@ class DCLJobScheduler(
 
     override fun cancelAll() {
         val own = ownApk()
-        if (own == null) {
-            Log.w(TAG, "cancelAll() ignored: cannot tell which jobs belong to this app")
-            return
-        }
         // Not the real cancelAll(): that cancels every job of the uid, the host's and other loaded apps' included.
+        // A caller that isn't loaded code (own == null) owns the jobs that were never routed (no KEY_APK), i.e. the
+        // host's own, rather than seeing its cancelAll silently ignored now that every DCLContext wraps this scheduler.
         real.allPendingJobs.filter { it.extras.getString(JobRouting.KEY_APK) == own }.forEach { real.cancel(it.id) }
     }
 
@@ -91,7 +90,7 @@ class DCLJobScheduler(
 
     @RequiresApi(34)
     override fun cancelInAllNamespaces() {
-        val own = ownApk() ?: return Unit.also { Log.w(TAG, "cancelInAllNamespaces() ignored: unknown app") }
+        val own = ownApk()
         real.pendingJobsInAllNamespaces.forEach { (namespace, jobs) ->
             val scoped = real.forNamespace(namespace)
             jobs.filter { it.extras.getString(JobRouting.KEY_APK) == own }.forEach { scoped.cancel(it.id) }
