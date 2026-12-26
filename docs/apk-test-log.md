@@ -32,7 +32,7 @@ complexity, using [`scripts/test-apk.sh`](../scripts/test-apk.sh). See
 | Duolingo (`com.duolingo`) | `pm path` (split APK, incl. an ABI-specific `split_config.arm64_v8a.apk` native-lib split) | 4 | PARTIAL PASS | 2026-08-22 | User-reported crash with "an interesting exception". See "Duolingo: activity-alias launcher resolution" below for the root cause (fixed) and the new blank-screen hang found past it (not yet fixed). |
 | GitHub (`com.github.android`) | `pm path` (split APK) | 4 | PASS | 2026-08-22 | User-reported crash "related to DataStore" while navigating in-app (splash → `SimplifiedLoginActivity`, via `ActivityTaskManagerHook`). Same root cause as Chess below - see "Duplicate shadow Application instances" below. After the fix: reaches the real "Sign in to GitHub.com" screen - screenshot-verified, no exception, process stable. |
 | Chess (`com.chess`) | `pm path` (split APK) | 4 | PASS | 2026-08-22 | User-reported crash "related to DataStore", same underlying bug as GitHub above. Reproduced its own in-app navigation hop (splash → `SignupActivity`) cleanly after the fix - zero exceptions, process stayed alive. |
-| Every installed app on the lab OnePlus 6T (20 packages, see "A full installed-apps sweep" below) | install dirs, via `scripts/test-installed-apps.sh` | 4 | PASS (20/20) | 2026-12-20 | First full-device sweep with the new harness: 11 launchable apps run their real UI through the loader (Notes and Sound Recorder raise their own runtime-permission prompts; BackupRestore, Weather, Troya and Forums navigate to a `DCLActivityProxy0`/`...Cfg0` slot through the ATM hook), 9 launcher-less packages (5 icon packs, wallpaper/canvas resources, widget, Pods) are refused gracefully - before the `fx-nolauncher` fix each of those killed the host process. |
+| Every installed app on the lab OnePlus 6T (20 packages, see "A full installed-apps sweep" below) | install dirs, via `scripts/test-installed-apps.sh` | 4 | PASS (20/20) | 2026-12-20, re-verified 2026-12-26 | Full-device sweep with the new harness, repeated on the reconnected phone: 16 apps run their real UI through the loader (11 normal launchers plus the 5 OnePlus icon packs, whose `MainActivity` declares `MAIN` without `LAUNCHER`; Notes and Sound Recorder raise their own runtime-permission prompts; BackupRestore, Weather, Troya and Forums navigate to a `DCLActivityProxy0`/`...Cfg0` slot through the ATM hook), and 4 apps with no `MAIN` action at all (canvasresources, twspods, wallpaperresources, widget) are refused gracefully - before the `fx-nolauncher` fix all 9 non-launcher packages killed the host process. |
 | Nomadiac (`app.nomadiac.mobile`, debuggable React Native build) | install dir, via the sweep | 4 | PASS (works *through the loader*) | 2026-12-20 | Crashes on this device when launched normally - `RuntimeException: Unable to load script ... 'index.android.bundle'` from RN's `create_react_context` thread - i.e. a dev build expecting a Metro server, broken as an app. Through the loader with the display awake it renders instead: the hosted `MainActivity`'s `ReactRootView` inflates full-screen, the host process stays alive. The crash does reproduce through the loader when the display is off (RN/`create_react_context` correlates with screen state here) - the harness wakes the display before each launch. App-level behavior, not a loader bug: reproduced identically standalone. |
 
 ## A full installed-apps sweep: "works with every application on the device"
@@ -51,11 +51,17 @@ watches the crash buffer and the host process for a settle window, and records t
 task state (`dumpsys activity activities`). The evidence lives in
 `scripts/logs/installed/summary-*.tsv` plus one full log per app.
 
-2026-12-20 result on the OnePlus 6T (Android 11): **20 passed, 0 failed** - 11 launchable apps
-with their real UI up (Notes and Sound Recorder raise their own permission dialogs;
-BackupRestore/Weather/Troya/Forums reach a proxy-slot activity through the ATM hook, i.e. their
-own in-app navigation works), and 9 launcher-less packages handled by the graceful refusal below.
-The same sweep also reconfirms the earlier Notes/Weather/Sound Recorder rows on the current build.
+2026-12-20 result on the OnePlus 6T (Android 11), re-verified 2026-12-26 after the phone was
+reconnected (`scripts/logs/installed/summary-20261226-140746.tsv`, plus
+`dcl-build-logs/connected-5.log` with 150/150 instrumented tests green):
+**20 passed, 0 failed** - 16 apps with their real UI up (the 11 with a `LAUNCHER` filter plus
+the 5 OnePlus icon packs, whose `com.oneplus.iconpack.MainActivity` has `MAIN` but no
+`LAUNCHER` category - `AndroidManifestReader.getLauncherActivity` keys on `MAIN`, so these
+actually host their own `MainActivity`, `DecorView[MainActivity]`; Notes and Sound Recorder raise
+their own permission dialogs; BackupRestore/Weather/Troya/Forums reach a proxy-slot activity
+through the ATM hook, i.e. their own in-app navigation works), and 4 apps with no `MAIN` action
+at all handled by the graceful refusal below. The same sweep also reconfirms the earlier
+Notes/Weather/Sound Recorder rows on the current build.
 
 Two operational lessons from building the sweep, both now documented in
 [TESTING.md](TESTING.md): never run two `connectedDebugAndroidTest`-class jobs against the same
@@ -66,12 +72,18 @@ for the wrong reason.
 
 ## Launcherless apps: from process crash to graceful refusal
 
-9 of the 20 installed apps - the five OnePlus icon packs, `net.oneplus.wallpaperresources`,
-`com.oneplus.canvasresources`, `net.oneplus.widget`, `com.oneplus.twspods` - are real, valid
-apps whose manifests declare no `MAIN`/`LAUNCHER` intent filter. The grid lists them like any
-other app (an icon pack is something a user taps), but `DCLActivity` had only one answer for
-them: `throw IllegalArgumentException("No target activity: ...")` from `onCreate` - i.e. every
-one of those tiles killed the host process.
+9 of the 20 installed apps have no `android.intent.category.LAUNCHER` activity (the five OnePlus
+icon packs, `net.oneplus.wallpaperresources`, `com.oneplus.canvasresources`, `net.oneplus.widget`,
+`com.oneplus.twspods`), so the grid's `resolve-activity -c LAUNCHER` reports "No activity found"
+for them. Of those, the five icon packs do declare a plain `MAIN` action
+(`com.oneplus.iconpack.MainActivity`), which `AndroidManifestReader.getLauncherActivity()`
+resolves and hosts; the remaining four - `net.oneplus.wallpaperresources`,
+`com.oneplus.canvasresources`, `net.oneplus.widget`, `com.oneplus.twspods` - declare no `MAIN`
+action at all. Before the fix, `DCLActivity`'s only answer to any of these was
+`throw IllegalArgumentException("No target activity: ...")` from `onCreate` - i.e. every one of
+those tiles killed the host process. Now all 9 work: 5 host their `MainActivity`, 4 refuse
+gracefully (`W DCLActivity: No launchable activity in /system/reserve/OPWidget/OPWidget.apk;
+finishing`, verified on-device).
 
 The fix refuses the launch the way `RefusedActivity` already refuses unsigned routing extras:
 log, toast, `finish()`. Two subtleties made it a real fix rather than a one-liner:
